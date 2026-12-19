@@ -61,6 +61,7 @@ const getPublicDonationRequests = async (
 
     const requests = data.requests.map((request) => ({
       id: request.id,
+      requesterId: request.requesterId,
       recipientName: request.recipientName,
       recipientDistrict: request.recipientDistrict,
       recipientUpazila: request.recipientUpazila,
@@ -181,11 +182,62 @@ const updateDonationRequestStatus = async (
 
     const nextStatus = (req.body as Record<string, unknown>).status;
 
+    const claimDonationRequest = async () => {
+      const existing =
+        await DonationRequestService.getDonationRequestByIdFromDB(id);
+
+      if (!existing) {
+        throw createHttpError(404, "Donation request not found.");
+      }
+      if (existing.requesterId === user.id) {
+        throw createHttpError(403, "You cannot donate to your own request.");
+      }
+      if (existing.status !== "pending") {
+        throw createHttpError(
+          409,
+          "Only pending requests can be accepted for donation."
+        );
+      }
+
+      const result = await DonationRequestService.setDonationRequestStatusInDB(
+        id,
+        "inprogress",
+        {
+          excludeRequesterId: user.id,
+          onlyFromStatus: "pending",
+          donorName: user.name,
+          donorEmail: user.email,
+        }
+      );
+
+      if (result.outcome === "not_found") {
+        throw createHttpError(404, "Donation request not found.");
+      }
+      if (result.outcome === "invalid_state") {
+        throw createHttpError(
+          409,
+          "Only pending requests can be accepted for donation."
+        );
+      }
+
+      return result.request;
+    };
+
     if (user.role === "donor") {
+      if (nextStatus === "inprogress") {
+        const request = await claimDonationRequest();
+        res.status(200).json({
+          success: true,
+          message: "Donation request status updated successfully",
+          data: request,
+        });
+        return;
+      }
+
       if (nextStatus !== "done" && nextStatus !== "canceled") {
         throw createHttpError(
           400,
-          "A request can only be marked done or canceled."
+          "A request can only be marked inprogress, done, or canceled."
         );
       }
 
@@ -218,6 +270,16 @@ const updateDonationRequestStatus = async (
 
     if (!isDonationRequestStatus(nextStatus)) {
       throw createHttpError(400, "Please choose a valid donation status.");
+    }
+
+    if (nextStatus === "inprogress") {
+      const request = await claimDonationRequest();
+      res.status(200).json({
+        success: true,
+        message: "Donation request status updated successfully",
+        data: request,
+      });
+      return;
     }
 
     const result = await DonationRequestService.setDonationRequestStatusInDB(

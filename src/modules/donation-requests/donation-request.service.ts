@@ -310,7 +310,10 @@ const setDonationRequestStatusInDB = async (
   nextStatus: DonationRequestStatus,
   options: {
     requesterId?: string;
+    excludeRequesterId?: string;
     onlyFromStatus?: DonationRequestStatus;
+    donorName?: string;
+    donorEmail?: string;
   } = {}
 ): Promise<StatusUpdateResult> => {
   const objectId = toObjectId(id);
@@ -319,6 +322,9 @@ const setDonationRequestStatusInDB = async (
   const scopeFilter: QueryFilter<IDonationRequest> = { _id: objectId };
   if (options.requesterId !== undefined) {
     scopeFilter.requesterId = options.requesterId;
+  }
+  if (options.excludeRequesterId !== undefined) {
+    scopeFilter.requesterId = { $ne: options.excludeRequesterId };
   }
 
   const existing = await DonationRequest.findOne(scopeFilter);
@@ -333,9 +339,17 @@ const setDonationRequestStatusInDB = async (
     updateFilter.status = options.onlyFromStatus;
   }
 
+  const updates: Record<string, unknown> = { status: nextStatus };
+  if (options.donorName !== undefined) {
+    updates.donorName = options.donorName;
+  }
+  if (options.donorEmail !== undefined) {
+    updates.donorEmail = options.donorEmail;
+  }
+
   const updated = await DonationRequest.findOneAndUpdate(
     updateFilter,
-    { $set: { status: nextStatus } },
+    { $set: updates },
     { new: true, runValidators: true }
   );
 
