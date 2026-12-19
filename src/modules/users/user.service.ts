@@ -8,7 +8,9 @@ import {
   type AccountStatusFilter,
   type AdminUser,
   type AdminUserAction,
+  type BloodGroup,
   type IUser,
+  type PublicDonor,
   type UserRole,
   type UserStatus,
 } from "./user.interface.js";
@@ -74,9 +76,76 @@ function mapAdminUser(doc: UserRecord): AdminUser {
   };
 }
 
+function mapPublicDonor(
+  doc: UserRecord,
+  fallbackBloodGroup: string
+): PublicDonor {
+  const image = readOptionalString(doc.image) ?? readOptionalString(doc.avatar);
+  const avatar = readOptionalString(doc.avatar) ?? image;
+
+  return {
+    id: String(doc._id),
+    name: readString(doc.name) || "BloodBridge donor",
+    email: readString(doc.email),
+    avatar,
+    image,
+    bloodGroup: readOptionalString(doc.bloodGroup) ?? fallbackBloodGroup,
+    district: readOptionalString(doc.district),
+    upazila: readOptionalString(doc.upazila),
+  };
+}
+
 function toObjectId(id: string): Types.ObjectId | null {
   return /^[0-9a-fA-F]{24}$/.test(id) ? new Types.ObjectId(id) : null;
 }
+
+const searchDonorsFromDB = async (options: {
+  bloodGroup: BloodGroup;
+  district?: string;
+  upazila?: string;
+  page: number;
+}): Promise<{
+  donors: PublicDonor[];
+  total: number;
+  limited: boolean;
+  pagination: PaginationMeta;
+}> => {
+  const filter: QueryFilter<IUser> = {
+    status: "active",
+    role: "donor",
+    bloodGroup: options.bloodGroup,
+  };
+
+  if (options.district) filter.district = options.district;
+  if (options.upazila) filter.upazila = options.upazila;
+
+  const [total, docs] = await Promise.all([
+    User.countDocuments(filter),
+    User.find(filter, {
+      name: 1,
+      email: 1,
+      image: 1,
+      avatar: 1,
+      bloodGroup: 1,
+      district: 1,
+      upazila: 1,
+      createdAt: 1,
+    })
+      .sort({ createdAt: -1, _id: 1 })
+      .skip((options.page - 1) * 10)
+      .limit(10)
+      .lean(),
+  ]);
+
+  return {
+    donors: docs.map((doc) =>
+      mapPublicDonor(doc as UserRecord, options.bloodGroup)
+    ),
+    total,
+    limited: total > options.page * 10,
+    pagination: buildPaginationMeta(options.page, total),
+  };
+};
 
 const listUsersFromDB = async (options: {
   status: AccountStatusFilter;
@@ -316,6 +385,7 @@ const updateUserRoleOrStatusInDB = async (
 export const UserService = {
   createUserInDB,
   listUsersFromDB,
+  searchDonorsFromDB,
   applyAdminUserActionInDB,
   getAllUsersFromDB,
   getUserByIdFromDB,

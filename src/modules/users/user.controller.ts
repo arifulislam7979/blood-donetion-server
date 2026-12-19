@@ -4,6 +4,7 @@ import { createHttpError } from "../../utils/http-error.js";
 import {
   isAccountStatusFilter,
   isAdminUserAction,
+  isBloodGroup,
   type AccountStatusFilter,
   type UserRole,
   type UserStatus,
@@ -60,6 +61,61 @@ const getAllUsers = async (req: Request, res: Response, next: NextFunction) => {
       message: "Users retrieved successfully",
       data,
       pagination: data.pagination,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+function readOptionalFilter(
+  value: unknown,
+  label: string
+): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "string") {
+    throw createHttpError(400, `${label} must be a string.`);
+  }
+
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.length > 100) {
+    throw createHttpError(400, `${label} must be 100 characters or fewer.`);
+  }
+  return trimmed;
+}
+
+const searchDonors = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+) => {
+  try {
+    const bloodGroup = req.query.bloodGroup;
+    if (!isBloodGroup(bloodGroup)) {
+      throw createHttpError(400, "Please choose a valid blood group.");
+    }
+
+    const district = readOptionalFilter(req.query.district, "District");
+    const upazila = readOptionalFilter(req.query.upazila, "Upazila");
+
+    const { page } = parsePaginationQuery({
+      page: req.query.page,
+      limit: req.query.limit,
+      pageSize: req.query.pageSize,
+    });
+
+    const data = await UserService.searchDonorsFromDB({
+      bloodGroup,
+      ...(district ? { district } : {}),
+      ...(upazila ? { upazila } : {}),
+      page,
+    });
+
+    res.status(200).json({
+      success: true,
+      message: "Donors retrieved successfully",
+      ...data,
+      data,
     });
   } catch (error) {
     next(error);
@@ -194,6 +250,7 @@ const updateUserRoleOrStatus = async (
 export const UserController = {
   createUser,
   getAllUsers,
+  searchDonors,
   updateUserAction,
   getUserById,
   updateUserProfile,

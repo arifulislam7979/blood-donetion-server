@@ -5,6 +5,7 @@ const router = Router();
 
 router.post("/", UserController.createUser);
 router.get("/", UserController.getAllUsers);
+router.get("/search-donors", UserController.searchDonors);
 router.get("/:id", UserController.getUserById);
 router.patch("/:id", UserController.updateUserAction);
 router.patch("/:id/status-role", UserController.updateUserRoleOrStatus);

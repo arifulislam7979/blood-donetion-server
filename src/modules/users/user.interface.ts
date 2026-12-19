@@ -63,6 +63,24 @@ export type AdminUser = {
   status: UserStatus;
 };
 
+export type PublicDonor = {
+  id: string;
+  name: string;
+  email: string;
+  avatar: string | null;
+  image: string | null;
+  bloodGroup: string;
+  district: string | null;
+  upazila: string | null;
+};
+
+export function isBloodGroup(value: unknown): value is BloodGroup {
+  return (
+    typeof value === "string" &&
+    (BLOOD_GROUPS as readonly string[]).includes(value)
+  );
+}
+
 export function isAccountStatusFilter(
   value: unknown
 ): value is AccountStatusFilter {
