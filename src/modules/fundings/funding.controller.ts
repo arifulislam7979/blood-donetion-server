@@ -1,6 +1,7 @@
 import type { NextFunction, Request, Response } from "express";
 import { requireActiveUser } from "../../middleware/auth.js";
 import { createHttpError } from "../../utils/http-error.js";
+import { parsePaginationQuery } from "../../utils/pagination.js";
 import { FundingService } from "./funding.service.js";
 
 function parseBody(req: Request): Record<string, unknown> {
@@ -59,7 +60,13 @@ const getAllFundings = async (
 ) => {
   try {
     await requireActiveUser(req);
-    const { fundings, totalAmount } = await FundingService.listPaidFundings();
+    const { page } = parsePaginationQuery({
+      page: req.query.page,
+      limit: req.query.limit,
+      pageSize: req.query.pageSize,
+    });
+    const { fundings, totalAmount, pagination } =
+      await FundingService.listPaidFundings({ page });
 
     res.status(200).json({
       success: true,
@@ -67,6 +74,7 @@ const getAllFundings = async (
       data: fundings,
       fundings,
       totalAmount,
+      pagination,
     });
   } catch (error) {
     next(error);

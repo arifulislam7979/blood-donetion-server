@@ -26,7 +26,10 @@ export type FundingDto = {
   createdAt: string;
 };
 
+import type { PaginationMeta } from "../../utils/pagination.js";
+
 export type FundingListResult = {
   fundings: FundingDto[];
   totalAmount: number;
+  pagination: PaginationMeta;
 };

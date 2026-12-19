@@ -1,5 +1,8 @@
 import { Types, type QueryFilter } from "mongoose";
-import { createHttpError } from "../../utils/http-error.js";
+import {
+  buildPaginationMeta,
+  type PaginationMeta,
+} from "../../utils/pagination.js";
 import {
   isAdminUserAction,
   type AccountStatusFilter,
@@ -11,15 +14,12 @@ import {
 } from "./user.interface.js";
 import { User } from "./user.model.js";
 
-export type PaginationMeta = {
-  page: number;
-  pageSize: number;
-  total: number;
-  totalPages: number;
-};
-
-export const DEFAULT_PAGE_SIZE = 10;
-export const MAX_PAGE_SIZE = 50;
+export {
+  DEFAULT_PAGE_SIZE,
+  MAX_PAGE_SIZE,
+  parsePaginationQuery,
+  type PaginationMeta,
+} from "../../utils/pagination.js";
 
 type UserRecord = {
   _id: unknown;
@@ -78,57 +78,9 @@ function toObjectId(id: string): Types.ObjectId | null {
   return /^[0-9a-fA-F]{24}$/.test(id) ? new Types.ObjectId(id) : null;
 }
 
-function parseWholeNumber(value: string): number {
-  return /^\d+$/.test(value) ? Number(value) : Number.NaN;
-}
-
-export function parsePaginationQuery(query: {
-  page?: unknown;
-  pageSize?: unknown;
-}): { page: number; pageSize: number } {
-  const rawPage = query.page;
-  const rawPageSize = query.pageSize;
-
-  if (rawPage !== undefined && typeof rawPage !== "string") {
-    throw createHttpError(400, "Page must be a positive whole number.");
-  }
-  if (rawPageSize !== undefined && typeof rawPageSize !== "string") {
-    throw createHttpError(
-      400,
-      `Page size must be a whole number between 1 and ${MAX_PAGE_SIZE}.`
-    );
-  }
-
-  const page =
-    rawPage === undefined || rawPage === ""
-      ? 1
-      : parseWholeNumber(rawPage);
-  if (!Number.isInteger(page) || page < 1) {
-    throw createHttpError(400, "Page must be a positive whole number.");
-  }
-
-  const pageSize =
-    rawPageSize === undefined || rawPageSize === ""
-      ? DEFAULT_PAGE_SIZE
-      : parseWholeNumber(rawPageSize);
-  if (
-    !Number.isInteger(pageSize) ||
-    pageSize < 1 ||
-    pageSize > MAX_PAGE_SIZE
-  ) {
-    throw createHttpError(
-      400,
-      `Page size must be a whole number between 1 and ${MAX_PAGE_SIZE}.`
-    );
-  }
-
-  return { page, pageSize };
-}
-
 const listUsersFromDB = async (options: {
   status: AccountStatusFilter;
   page: number;
-  pageSize: number;
 }): Promise<{ users: AdminUser[]; pagination: PaginationMeta }> => {
   const filter: QueryFilter<IUser> = {};
 
@@ -138,7 +90,6 @@ const listUsersFromDB = async (options: {
     filter.status = { $ne: "blocked" };
   }
 
-  const skip = (options.page - 1) * options.pageSize;
   const [total, docs] = await Promise.all([
     User.countDocuments(filter),
     User.find(filter, {
@@ -155,19 +106,14 @@ const listUsersFromDB = async (options: {
       createdAt: 1,
     })
       .sort({ createdAt: -1, _id: 1 })
-      .skip(skip)
-      .limit(options.pageSize)
+      .skip((options.page - 1) * 10)
+      .limit(10)
       .lean(),
   ]);
 
   return {
     users: docs.map((doc) => mapAdminUser(doc as UserRecord)),
-    pagination: {
-      page: options.page,
-      pageSize: options.pageSize,
-      total,
-      totalPages: total > 0 ? Math.ceil(total / options.pageSize) : 0,
-    },
+    pagination: buildPaginationMeta(options.page, total),
   };
 };
 

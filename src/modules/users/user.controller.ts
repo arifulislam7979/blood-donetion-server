@@ -8,7 +8,8 @@ import {
   type UserRole,
   type UserStatus,
 } from "./user.interface.js";
-import { UserService, parsePaginationQuery } from "./user.service.js";
+import { parsePaginationQuery } from "../../utils/pagination.js";
+import { UserService } from "./user.service.js";
 
 const createUser = async (req: Request, res: Response, next: NextFunction) => {
   try {
@@ -43,21 +44,22 @@ const getAllUsers = async (req: Request, res: Response, next: NextFunction) => {
       throw createHttpError(400, "Invalid status filter.");
     }
 
-    const { page, pageSize } = parsePaginationQuery({
+    const { page } = parsePaginationQuery({
       page: req.query.page,
+      limit: req.query.limit,
       pageSize: req.query.pageSize,
     });
 
     const data = await UserService.listUsersFromDB({
       status: status as AccountStatusFilter,
       page,
-      pageSize,
     });
 
     res.status(200).json({
       success: true,
       message: "Users retrieved successfully",
       data,
+      pagination: data.pagination,
     });
   } catch (error) {
     next(error);

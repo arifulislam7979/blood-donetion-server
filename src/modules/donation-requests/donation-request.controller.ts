@@ -6,10 +6,10 @@ import {
   isDonationRequestStatusFilter,
   type DonationRequestStatusFilter,
 } from "./donation-request.interface.js";
+import { parsePaginationQuery } from "../../utils/pagination.js";
 import {
   DonationRequestService,
   parseDonationRequestFields,
-  parsePaginationQuery,
 } from "./donation-request.service.js";
 
 const createDonationRequest = async (
@@ -62,8 +62,9 @@ const getAllDonationRequests = async (
       throw createHttpError(400, "Invalid status filter.");
     }
 
-    const { page, pageSize } = parsePaginationQuery({
+    const { page } = parsePaginationQuery({
       page: req.query.page,
+      limit: req.query.limit,
       pageSize: req.query.pageSize,
     });
 
@@ -71,11 +72,9 @@ const getAllDonationRequests = async (
       requesterId?: string;
       status: DonationRequestStatusFilter;
       page: number;
-      pageSize: number;
     } = {
       status: status as DonationRequestStatusFilter,
       page,
-      pageSize,
     };
     if (user.role === "donor") {
       listOptions.requesterId = user.id;
@@ -89,6 +88,7 @@ const getAllDonationRequests = async (
       success: true,
       message: "Donation requests retrieved successfully",
       data,
+      pagination: data.pagination,
     });
   } catch (error) {
     next(error);

@@ -1,6 +1,7 @@
 import type { AuthenticatedUser } from "../../middleware/auth.js";
 import { env } from "../../config/env.js";
 import { createHttpError } from "../../utils/http-error.js";
+import { buildPaginationMeta } from "../../utils/pagination.js";
 import {
   FUNDING_CURRENCY,
   FUNDING_STATUS_PAID,
@@ -224,22 +225,33 @@ async function confirmFunding(
   }
 }
 
-async function listPaidFundings(): Promise<FundingListResult> {
-  const rows = await Funding.find({ status: FUNDING_STATUS_PAID })
-    .sort({ createdAt: -1, _id: -1 })
-    .lean<FundingRecord[]>();
+async function listPaidFundings(
+  options: { page?: number } = {}
+): Promise<FundingListResult> {
+  const page = options.page ?? 1;
+  const filter = { status: FUNDING_STATUS_PAID };
+  const [total, rows, totals] = await Promise.all([
+    Funding.countDocuments(filter),
+    Funding.find(filter)
+      .sort({ createdAt: -1, _id: -1 })
+      .skip((page - 1) * 10)
+      .limit(10)
+      .lean<FundingRecord[]>(),
+    Funding.aggregate<{ _id: null; totalAmount: number }>([
+      { $match: filter },
+      { $group: { _id: null, totalAmount: { $sum: "$amount" } } },
+    ]),
+  ]);
 
   const fundings = rows.map(serializeFunding);
   const totalAmount =
-    Math.round(
-      fundings.reduce(
-        (sum, funding) =>
-          sum + (Number.isFinite(funding.amount) ? funding.amount : 0),
-        0
-      ) * 100
-    ) / 100;
+    Math.round((totals[0]?.totalAmount ?? 0) * 100) / 100;
 
-  return { fundings, totalAmount };
+  return {
+    fundings,
+    totalAmount,
+    pagination: buildPaginationMeta(page, total),
+  };
 }
 
 export const FundingService = {
