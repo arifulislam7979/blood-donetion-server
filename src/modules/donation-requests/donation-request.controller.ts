@@ -42,6 +42,46 @@ const createDonationRequest = async (
   }
 };
 
+const getPublicDonationRequests = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+) => {
+  try {
+    const { page } = parsePaginationQuery({
+      page: req.query.page,
+      limit: req.query.limit,
+      pageSize: req.query.pageSize,
+    });
+
+    const data = await DonationRequestService.listDonationRequestsFromDB({
+      status: "pending",
+      page,
+    });
+
+    const requests = data.requests.map((request) => ({
+      id: request.id,
+      recipientName: request.recipientName,
+      recipientDistrict: request.recipientDistrict,
+      recipientUpazila: request.recipientUpazila,
+      bloodGroup: request.bloodGroup,
+      donationDate: request.donationDate,
+      donationTime: request.donationTime,
+      status: request.status,
+    }));
+
+    res.status(200).json({
+      success: true,
+      message: "Public donation requests retrieved successfully",
+      requests,
+      pagination: data.pagination,
+      data: { requests, pagination: data.pagination },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
 const getAllDonationRequests = async (
   req: Request,
   res: Response,
@@ -283,6 +323,7 @@ const deleteDonationRequest = async (
 
 export const DonationRequestController = {
   createDonationRequest,
+  getPublicDonationRequests,
   getAllDonationRequests,
   getDonationRequestById,
   updateDonationRequestStatus,

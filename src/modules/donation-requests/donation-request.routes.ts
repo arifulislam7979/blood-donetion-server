@@ -4,6 +4,7 @@ import { DonationRequestController } from "./donation-request.controller.js";
 const router = Router();
 
 router.post("/", DonationRequestController.createDonationRequest);
+router.get("/public", DonationRequestController.getPublicDonationRequests);
 router.get("/", DonationRequestController.getAllDonationRequests);
 router.get("/:id", DonationRequestController.getDonationRequestById);
 router.patch(
