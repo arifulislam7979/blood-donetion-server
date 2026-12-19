@@ -1,5 +1,278 @@
+import { Types, type QueryFilter } from "mongoose";
+import { createHttpError } from "../../utils/http-error.js";
+import {
+  isAdminUserAction,
+  type AccountStatusFilter,
+  type AdminUser,
+  type AdminUserAction,
+  type IUser,
+  type UserRole,
+  type UserStatus,
+} from "./user.interface.js";
 import { User } from "./user.model.js";
-import type { IUser, UserRole, UserStatus } from "./user.interface.js";
+
+export type PaginationMeta = {
+  page: number;
+  pageSize: number;
+  total: number;
+  totalPages: number;
+};
+
+export const DEFAULT_PAGE_SIZE = 10;
+export const MAX_PAGE_SIZE = 50;
+
+type UserRecord = {
+  _id: unknown;
+  name?: unknown;
+  email?: unknown;
+  emailVerified?: unknown;
+  image?: unknown;
+  avatar?: unknown;
+  bloodGroup?: unknown;
+  district?: unknown;
+  upazila?: unknown;
+  role?: unknown;
+  status?: unknown;
+};
+
+function readString(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function readOptionalString(value: unknown): string | null {
+  const text = readString(value);
+  return text.length > 0 ? text : null;
+}
+
+function normalizeRole(value: unknown): UserRole {
+  return value === "admin" || value === "volunteer" || value === "donor"
+    ? value
+    : "donor";
+}
+
+function normalizeStatus(value: unknown): UserStatus {
+  return value === "blocked" ? "blocked" : "active";
+}
+
+function mapAdminUser(doc: UserRecord): AdminUser {
+  const image =
+    readOptionalString(doc.image) ?? readOptionalString(doc.avatar);
+  const avatar = readOptionalString(doc.avatar) ?? image;
+
+  return {
+    id: String(doc._id),
+    name: readString(doc.name) || "BloodBridge member",
+    email: readString(doc.email),
+    emailVerified: doc.emailVerified === true,
+    image,
+    avatar,
+    bloodGroup: readOptionalString(doc.bloodGroup),
+    district: readOptionalString(doc.district),
+    upazila: readOptionalString(doc.upazila),
+    role: normalizeRole(doc.role),
+    status: normalizeStatus(doc.status),
+  };
+}
+
+function toObjectId(id: string): Types.ObjectId | null {
+  return /^[0-9a-fA-F]{24}$/.test(id) ? new Types.ObjectId(id) : null;
+}
+
+function parseWholeNumber(value: string): number {
+  return /^\d+$/.test(value) ? Number(value) : Number.NaN;
+}
+
+export function parsePaginationQuery(query: {
+  page?: unknown;
+  pageSize?: unknown;
+}): { page: number; pageSize: number } {
+  const rawPage = query.page;
+  const rawPageSize = query.pageSize;
+
+  if (rawPage !== undefined && typeof rawPage !== "string") {
+    throw createHttpError(400, "Page must be a positive whole number.");
+  }
+  if (rawPageSize !== undefined && typeof rawPageSize !== "string") {
+    throw createHttpError(
+      400,
+      `Page size must be a whole number between 1 and ${MAX_PAGE_SIZE}.`
+    );
+  }
+
+  const page =
+    rawPage === undefined || rawPage === ""
+      ? 1
+      : parseWholeNumber(rawPage);
+  if (!Number.isInteger(page) || page < 1) {
+    throw createHttpError(400, "Page must be a positive whole number.");
+  }
+
+  const pageSize =
+    rawPageSize === undefined || rawPageSize === ""
+      ? DEFAULT_PAGE_SIZE
+      : parseWholeNumber(rawPageSize);
+  if (
+    !Number.isInteger(pageSize) ||
+    pageSize < 1 ||
+    pageSize > MAX_PAGE_SIZE
+  ) {
+    throw createHttpError(
+      400,
+      `Page size must be a whole number between 1 and ${MAX_PAGE_SIZE}.`
+    );
+  }
+
+  return { page, pageSize };
+}
+
+const listUsersFromDB = async (options: {
+  status: AccountStatusFilter;
+  page: number;
+  pageSize: number;
+}): Promise<{ users: AdminUser[]; pagination: PaginationMeta }> => {
+  const filter: QueryFilter<IUser> = {};
+
+  if (options.status === "blocked") {
+    filter.status = "blocked";
+  } else if (options.status === "active") {
+    filter.status = { $ne: "blocked" };
+  }
+
+  const skip = (options.page - 1) * options.pageSize;
+  const [total, docs] = await Promise.all([
+    User.countDocuments(filter),
+    User.find(filter, {
+      name: 1,
+      email: 1,
+      emailVerified: 1,
+      image: 1,
+      avatar: 1,
+      bloodGroup: 1,
+      district: 1,
+      upazila: 1,
+      role: 1,
+      status: 1,
+      createdAt: 1,
+    })
+      .sort({ createdAt: -1, _id: 1 })
+      .skip(skip)
+      .limit(options.pageSize)
+      .lean(),
+  ]);
+
+  return {
+    users: docs.map((doc) => mapAdminUser(doc as UserRecord)),
+    pagination: {
+      page: options.page,
+      pageSize: options.pageSize,
+      total,
+      totalPages: total > 0 ? Math.ceil(total / options.pageSize) : 0,
+    },
+  };
+};
+
+export type AdminUserActionOutcome =
+  | { outcome: "updated"; user: AdminUser }
+  | { outcome: "not_found" }
+  | { outcome: "forbidden"; message: string }
+  | { outcome: "conflict"; message: string };
+
+const applyAdminUserActionInDB = async (
+  actorId: string,
+  targetId: string,
+  action: AdminUserAction
+): Promise<AdminUserActionOutcome> => {
+  if (!isAdminUserAction(action)) {
+    return { outcome: "conflict", message: "Unsupported user action." };
+  }
+
+  const objectId = toObjectId(targetId);
+  if (!objectId) return { outcome: "not_found" };
+
+  const existing = await User.findById(objectId).lean();
+  if (!existing) return { outcome: "not_found" };
+
+  const target = mapAdminUser(existing as UserRecord);
+
+  // No admin may change their own role or account status.
+  if (actorId === target.id) {
+    return {
+      outcome: "forbidden",
+      message: "You cannot change your own role or account status.",
+    };
+  }
+
+  const removesActiveAdmin =
+    target.role === "admin" &&
+    target.status === "active" &&
+    (action === "block" || action === "make-volunteer");
+
+  if (removesActiveAdmin) {
+    const activeAdmins = await User.countDocuments({
+      role: "admin",
+      status: { $ne: "blocked" },
+    });
+
+    if (activeAdmins <= 1) {
+      return {
+        outcome: "conflict",
+        message: "At least one active admin must remain.",
+      };
+    }
+  }
+
+  let update: { role?: UserRole; status?: UserStatus } | null = null;
+
+  switch (action) {
+    case "block":
+      if (target.status === "blocked") {
+        return {
+          outcome: "conflict",
+          message: "This user is already blocked.",
+        };
+      }
+      update = { status: "blocked" };
+      break;
+    case "unblock":
+      if (target.status === "active") {
+        return { outcome: "conflict", message: "This user is already active." };
+      }
+      update = { status: "active" };
+      break;
+    case "make-volunteer":
+      if (target.role === "volunteer") {
+        return {
+          outcome: "conflict",
+          message: "This user is already a volunteer.",
+        };
+      }
+      update = { role: "volunteer" };
+      break;
+    case "make-admin":
+      if (target.role === "admin") {
+        return {
+          outcome: "conflict",
+          message: "This user is already an admin.",
+        };
+      }
+      update = { role: "admin" };
+      break;
+  }
+
+  if (!update) {
+    return { outcome: "conflict", message: "Unsupported user action." };
+  }
+
+  const updated = await User.findByIdAndUpdate(
+    objectId,
+    { $set: update },
+    { new: true, runValidators: true }
+  ).lean();
+
+  if (!updated) return { outcome: "not_found" };
+
+  return { outcome: "updated", user: mapAdminUser(updated as UserRecord) };
+};
 
 const createUserInDB = async (payload: Partial<IUser>) => {
   if (!payload.email) {
@@ -65,8 +338,11 @@ const updateUserProfileInDB = async (
     Pick<
       IUser,
       | "name"
+      | "image"
       | "avatar"
       | "bloodGroup"
+      | "district"
+      | "upazila"
       | "districtId"
       | "upazilaId"
       | "phone"
@@ -93,6 +369,8 @@ const updateUserRoleOrStatusInDB = async (
 
 export const UserService = {
   createUserInDB,
+  listUsersFromDB,
+  applyAdminUserActionInDB,
   getAllUsersFromDB,
   getUserByIdFromDB,
   getUserByEmailFromDB,

@@ -3,6 +3,7 @@ import cors from "cors";
 import { env } from "./config/env.js";
 import { notFoundHandler } from "./middleware/not-found.js";
 import { errorHandler } from "./middleware/error-handler.js";
+import { router } from "./routes/index.js";
 
 
 const app: Application = express();
@@ -36,7 +37,7 @@ app.get("/", (_req: Request, res: Response) => {
     message: "Blood donation API server is running",
   });
 });
-
+app.use('/api/v1', router);
 
 app.use(notFoundHandler);
 app.use(errorHandler);

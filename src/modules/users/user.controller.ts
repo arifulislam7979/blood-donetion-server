@@ -1,6 +1,14 @@
 import type { NextFunction, Request, Response } from "express";
-import { UserService } from "./user.service.js";
-import type { UserRole, UserStatus } from "./user.interface.js";
+import { requireActiveUser } from "../../middleware/auth.js";
+import { createHttpError } from "../../utils/http-error.js";
+import {
+  isAccountStatusFilter,
+  isAdminUserAction,
+  type AccountStatusFilter,
+  type UserRole,
+  type UserStatus,
+} from "./user.interface.js";
+import { UserService, parsePaginationQuery } from "./user.service.js";
 
 const createUser = async (req: Request, res: Response, next: NextFunction) => {
   try {
@@ -17,28 +25,87 @@ const createUser = async (req: Request, res: Response, next: NextFunction) => {
 
 const getAllUsers = async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const { role, status, bloodGroup, districtId, upazilaId } = req.query;
+    const user = await requireActiveUser(req);
 
-    const filters: {
-      role?: UserRole;
-      status?: UserStatus;
-      bloodGroup?: string;
-      districtId?: number;
-      upazilaId?: number;
-    } = {};
+    if (user.role !== "admin") {
+      throw createHttpError(403, "Only admins can manage users.");
+    }
 
-    if (typeof role === "string") filters.role = role as UserRole;
-    if (typeof status === "string") filters.status = status as UserStatus;
-    if (typeof bloodGroup === "string") filters.bloodGroup = bloodGroup;
-    if (typeof districtId === "string") filters.districtId = Number(districtId);
-    if (typeof upazilaId === "string") filters.upazilaId = Number(upazilaId);
+    const statusQuery = req.query.status;
+    let status: unknown = "all";
+    if (typeof statusQuery === "string") {
+      status = statusQuery === "" ? "all" : statusQuery;
+    } else if (statusQuery !== undefined) {
+      status = statusQuery;
+    }
 
-    const result = await UserService.getAllUsersFromDB(filters);
+    if (!isAccountStatusFilter(status)) {
+      throw createHttpError(400, "Invalid status filter.");
+    }
+
+    const { page, pageSize } = parsePaginationQuery({
+      page: req.query.page,
+      pageSize: req.query.pageSize,
+    });
+
+    const data = await UserService.listUsersFromDB({
+      status: status as AccountStatusFilter,
+      page,
+      pageSize,
+    });
 
     res.status(200).json({
       success: true,
       message: "Users retrieved successfully",
-      data: result,
+      data,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+const updateUserAction = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+) => {
+  try {
+    const actor = await requireActiveUser(req);
+
+    if (actor.role !== "admin") {
+      throw createHttpError(403, "Only admins can manage users.");
+    }
+
+    if (!req.body || typeof req.body !== "object" || Array.isArray(req.body)) {
+      throw createHttpError(400, "Invalid request body.");
+    }
+
+    const action = (req.body as Record<string, unknown>).action;
+    if (!isAdminUserAction(action)) {
+      throw createHttpError(400, "Please choose a valid user action.");
+    }
+
+    const id = req.params.id as string;
+    const result = await UserService.applyAdminUserActionInDB(
+      actor.id,
+      id,
+      action
+    );
+
+    if (result.outcome === "not_found") {
+      throw createHttpError(404, "User not found.");
+    }
+    if (result.outcome === "forbidden") {
+      throw createHttpError(403, result.message);
+    }
+    if (result.outcome === "conflict") {
+      throw createHttpError(409, result.message);
+    }
+
+    res.status(200).json({
+      success: true,
+      message: "User updated successfully",
+      data: { user: result.user },
     });
   } catch (error) {
     next(error);
@@ -125,6 +192,7 @@ const updateUserRoleOrStatus = async (
 export const UserController = {
   createUser,
   getAllUsers,
+  updateUserAction,
   getUserById,
   updateUserProfile,
   updateUserRoleOrStatus,

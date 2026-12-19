@@ -1,6 +1,10 @@
 import { Schema, model } from "mongoose";
-import type { IUser } from "./user.interface.js";
-
+import {
+  BLOOD_GROUPS,
+  USER_ROLES,
+  USER_STATUSES,
+  type IUser,
+} from "./user.interface.js";
 
 const userSchema = new Schema<IUser>(
   {
@@ -18,8 +22,15 @@ const userSchema = new Schema<IUser>(
     },
     password: {
       type: String,
-      required: true,
-      select: false, 
+      select: false,
+    },
+    emailVerified: {
+      type: Boolean,
+      default: false,
+    },
+    image: {
+      type: String,
+      default: null,
     },
     avatar: {
       type: String,
@@ -27,16 +38,22 @@ const userSchema = new Schema<IUser>(
     },
     bloodGroup: {
       type: String,
-      enum: ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"],
-      required: true,
+      enum: [...BLOOD_GROUPS, ""],
+      default: "",
     },
     districtId: {
       type: Number,
-      required: true,
     },
     upazilaId: {
       type: Number,
-      required: true,
+    },
+    district: {
+      type: String,
+      default: "",
+    },
+    upazila: {
+      type: String,
+      default: "",
     },
     phone: {
       type: String,
@@ -45,12 +62,12 @@ const userSchema = new Schema<IUser>(
     },
     role: {
       type: String,
-      enum: ["donor", "volunteer", "admin"],
+      enum: USER_ROLES,
       default: "donor",
     },
     status: {
       type: String,
-      enum: ["active", "blocked"],
+      enum: USER_STATUSES,
       default: "active",
     },
     lastDonationDate: {
@@ -63,8 +80,9 @@ const userSchema = new Schema<IUser>(
     },
   },
   {
+    collection: "user",
     timestamps: true,
   }
 );
 
-export const User = model<IUser>("User", userSchema);
+export const User = model<IUser>("user", userSchema);
