@@ -20,8 +20,12 @@ const createDonationRequest = async (
   try {
     const user = await requireActiveUser(req);
 
-    if (user.role !== "donor") {
-      throw createHttpError(403, "Only donors can create donation requests.");
+    const allowedRoles = ["donor", "volunteer", "admin"] as const;
+    if (!allowedRoles.includes(user.role)) {
+      throw createHttpError(
+        403,
+        "Only active donors, volunteers, and admins can create donation requests."
+      );
     }
 
     const fields = parseDonationRequestFields(req.body);
