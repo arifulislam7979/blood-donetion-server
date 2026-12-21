@@ -1,9 +1,16 @@
-import express, { type Application, type Request, type Response } from "express";
+import express, {
+  type Application,
+  type NextFunction,
+  type Request,
+  type Response,
+} from "express";
 import cors from "cors";
 import { env } from "./config/env.js";
+import { connectDatabase } from "./config/database.js";
 import { notFoundHandler } from "./middleware/not-found.js";
 import { errorHandler } from "./middleware/error-handler.js";
 import { router } from "./routes/index.js";
+import { createHttpError } from "./utils/http-error.js";
 
 
 const app: Application = express();
@@ -37,6 +44,26 @@ app.get("/", (_req: Request, res: Response) => {
     message: "Blood donation API server is running",
   });
 });
+
+// Ensure MongoDB is connected on every serverless invocation. Vercel may use
+// `src/app.ts` as the Express entry and skip `src/index.ts`, so the connection
+// must be guaranteed here instead of only in the server bootstrap file.
+app.use(
+  async (_req: Request, _res: Response, next: NextFunction) => {
+    try {
+      await connectDatabase();
+      next();
+    } catch {
+      next(
+        createHttpError(
+          503,
+          "Database is temporarily unavailable. Please try again."
+        )
+      );
+    }
+  }
+);
+
 app.use('/api/v1', router);
 
 app.use(notFoundHandler);
