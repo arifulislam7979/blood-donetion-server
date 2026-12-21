@@ -1,5 +1,5 @@
 import type { NextFunction, Request, Response } from "express";
-import { requireActiveUser } from "../../middleware/auth.js";
+import { getActiveUser } from "../../middleware/auth.js";
 import { createHttpError } from "../../utils/http-error.js";
 import { parsePaginationQuery } from "../../utils/pagination.js";
 import { FundingService } from "./funding.service.js";
@@ -17,7 +17,7 @@ const createCheckoutSession = async (
   next: NextFunction
 ) => {
   try {
-    const user = await requireActiveUser(req);
+    const user = getActiveUser(req);
     const body = parseBody(req);
     const url = await FundingService.createCheckoutSession(user, body.amount);
 
@@ -38,7 +38,7 @@ const confirmFunding = async (
   next: NextFunction
 ) => {
   try {
-    const user = await requireActiveUser(req);
+    const user = getActiveUser(req);
     const body = parseBody(req);
     const funding = await FundingService.confirmFunding(user, body.sessionId);
 
@@ -59,7 +59,7 @@ const getAllFundings = async (
   next: NextFunction
 ) => {
   try {
-    await requireActiveUser(req);
+    getActiveUser(req);
     const { page } = parsePaginationQuery({
       page: req.query.page,
       limit: req.query.limit,

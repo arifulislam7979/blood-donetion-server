@@ -1,5 +1,5 @@
 import type { NextFunction, Request, Response } from "express";
-import { requireActiveUser } from "../../middleware/auth.js";
+import { getActiveUser } from "../../middleware/auth.js";
 import { createHttpError } from "../../utils/http-error.js";
 import {
   isDonationRequestStatus,
@@ -18,7 +18,7 @@ const createDonationRequest = async (
   next: NextFunction
 ) => {
   try {
-    const user = await requireActiveUser(req);
+    const user = getActiveUser(req);
 
     const allowedRoles = ["donor", "volunteer", "admin"] as const;
     if (!allowedRoles.includes(user.role)) {
@@ -93,7 +93,7 @@ const getAllDonationRequests = async (
   next: NextFunction
 ) => {
   try {
-    const user = await requireActiveUser(req);
+    const user = getActiveUser(req);
 
     const statusQuery = req.query.status;
     let status: unknown = "all";
@@ -146,7 +146,7 @@ const getDonationRequestById = async (
   next: NextFunction
 ) => {
   try {
-    const user = await requireActiveUser(req);
+    const user = getActiveUser(req);
     const id = req.params.id as string;
 
     const request =
@@ -177,7 +177,7 @@ const updateDonationRequestStatus = async (
   next: NextFunction
 ) => {
   try {
-    const user = await requireActiveUser(req);
+    const user = getActiveUser(req);
     const id = req.params.id as string;
 
     if (!req.body || typeof req.body !== "object" || Array.isArray(req.body)) {
@@ -317,7 +317,7 @@ const updateDonationRequest = async (
   next: NextFunction
 ) => {
   try {
-    const user = await requireActiveUser(req);
+    const user = getActiveUser(req);
     const id = req.params.id as string;
 
     if (user.role === "volunteer") {
@@ -358,7 +358,7 @@ const deleteDonationRequest = async (
   next: NextFunction
 ) => {
   try {
-    const user = await requireActiveUser(req);
+    const user = getActiveUser(req);
     const id = req.params.id as string;
 
     if (user.role === "volunteer") {

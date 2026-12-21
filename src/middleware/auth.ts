@@ -1,5 +1,6 @@
-import type { Request } from "express";
-import mongoose from "mongoose";
+import type { NextFunction, Request, Response } from "express";
+import { createRemoteJWKSet, errors as joseErrors, jwtVerify } from "jose";
+import { env } from "../config/env.js";
 import { createHttpError } from "../utils/http-error.js";
 
 export const AUTH_ROLES = ["donor", "volunteer", "admin"] as const;
@@ -21,39 +22,37 @@ export type AuthenticatedUser = {
   status: AuthStatus;
 };
 
-function parseCookies(header: string | undefined): Record<string, string> {
-  if (!header) return {};
-
-  return header.split(";").reduce<Record<string, string>>((cookies, part) => {
-    const separatorIndex = part.indexOf("=");
-    if (separatorIndex === -1) return cookies;
-
-    const key = part.slice(0, separatorIndex).trim();
-    if (!key) return cookies;
-
-    const rawValue = part.slice(separatorIndex + 1).trim();
-    try {
-      cookies[key] = decodeURIComponent(rawValue);
-    } catch {
-      cookies[key] = rawValue;
+declare global {
+  namespace Express {
+    interface Request {
+      user?: AuthenticatedUser | undefined;
     }
-    return cookies;
-  }, {});
+  }
 }
 
-function getSessionToken(req: Request): string | null {
-  const cookies = parseCookies(req.headers.cookie);
-  const signedToken =
-    cookies["__Secure-better-auth.session_token"] ??
-    cookies["better-auth.session_token"];
+const DEFAULT_CLIENT_URL = "http://localhost:3000";
 
-  if (!signedToken) return null;
+/**
+ * Better Auth signs API tokens with the `jwt` plugin and publishes the public
+ * keys at `<web origin>/api/auth/jwks`. `CLIENT_URL` may contain a
+ * comma-separated list of web origins; the first one hosts the auth endpoints.
+ */
+function resolveClientOrigin(): string {
+  const origin = env.clientUrl
+    .split(",")
+    .map((value) => value.trim().replace(/\/+$/, ""))
+    .find(Boolean);
 
-  const signatureSeparator = signedToken.lastIndexOf(".");
-  return signatureSeparator > 0
-    ? signedToken.slice(0, signatureSeparator)
-    : signedToken;
+  return origin || DEFAULT_CLIENT_URL;
 }
+
+function resolveJwksUrl(): string {
+  return `${resolveClientOrigin()}/api/auth/jwks`;
+}
+
+const remoteJwks = createRemoteJWKSet(new URL(resolveJwksUrl()));
+
+const JWT_ALGORITHMS = ["EdDSA", "ES256", "RS256"] as const;
 
 function normalizeRole(value: unknown): AuthRole {
   return value === "admin" || value === "volunteer" || value === "donor"
@@ -74,59 +73,147 @@ function readOptionalText(value: unknown): string | null {
   return text.length > 0 ? text : null;
 }
 
-/**
- * Resolve the signed-in Better Auth user from the session cookie. Better Auth
- * stores sessions in the shared `session` collection and the signed cookie
- * contains `<session token>.<signature>`.
- */
-export async function resolveSessionUser(
-  req: Request
-): Promise<AuthenticatedUser | null> {
-  const token = getSessionToken(req);
-  if (!token) return null;
+function mapPayloadToUser(
+  payload: Record<string, unknown>
+): AuthenticatedUser | null {
+  const id = readText(payload.id) || readText(payload.sub);
+  const email = readText(payload.email);
+  if (!id || !email) return null;
 
-  const db = mongoose.connection.db;
-  if (!db) return null;
+  const image = readOptionalText(payload.image) ?? readOptionalText(payload.avatar);
+  const avatar = readOptionalText(payload.avatar) ?? image;
 
-  const session = await db.collection("session").findOne({ token });
-  if (!session) return null;
-
-  const rawExpiresAt = (session as Record<string, unknown>).expiresAt;
-  const expiresAt =
-    rawExpiresAt instanceof Date
-      ? rawExpiresAt
-      : new Date(typeof rawExpiresAt === "string" ? rawExpiresAt : "");
-  if (Number.isNaN(expiresAt.getTime()) || expiresAt.getTime() <= Date.now()) {
-    return null;
-  }
-
-  const userId = (session as Record<string, unknown>).userId;
-  const user = await db
-    .collection("user")
-    .findOne({ _id: new mongoose.Types.ObjectId(String(userId)) });
-  if (!user) return null;
-
-  const record = user as Record<string, unknown>;
-  const image = readOptionalText(record.image) ?? readOptionalText(record.avatar);
   return {
-    id: String(record._id ?? ""),
-    name: readText(record.name) || "BloodBridge member",
-    email: readText(record.email),
-    emailVerified: record.emailVerified === true,
+    id,
+    name: readText(payload.name) || "BloodBridge member",
+    email,
+    emailVerified: payload.emailVerified === true,
     image,
-    avatar: readOptionalText(record.avatar) ?? image,
-    bloodGroup: readOptionalText(record.bloodGroup),
-    district: readOptionalText(record.district),
-    upazila: readOptionalText(record.upazila),
-    role: normalizeRole(record.role),
-    status: normalizeStatus(record.status),
+    avatar,
+    bloodGroup: readOptionalText(payload.bloodGroup),
+    district: readOptionalText(payload.district),
+    upazila: readOptionalText(payload.upazila),
+    role: normalizeRole(payload.role),
+    status: normalizeStatus(payload.status),
   };
 }
 
-export async function requireActiveUser(
-  req: Request
-): Promise<AuthenticatedUser> {
-  const user = await resolveSessionUser(req);
+/**
+ * Verifies the `Authorization: Bearer <token>` JWT issued by Better Auth's
+ * `/api/auth/token` endpoint against the project's public JWKS endpoint and
+ * attaches the decoded user (`id`, `email`, `role`, `status`, ...) to
+ * `req.user`.
+ */
+export async function verifyJWT(
+  req: Request,
+  _res: Response,
+  next: NextFunction
+): Promise<void> {
+  const authorization = req.headers.authorization;
+  const match =
+    typeof authorization === "string"
+      ? /^Bearer\s+(.+)$/i.exec(authorization.trim())
+      : null;
+  const token = match?.[1]?.trim();
+
+  if (!token) {
+    next(createHttpError(401, "You need to sign in to continue."));
+    return;
+  }
+
+  let payload: unknown;
+  try {
+    const verified = await jwtVerify(token, remoteJwks, {
+      algorithms: [...JWT_ALGORITHMS],
+    });
+    payload = verified.payload;
+  } catch (error) {
+    if (error instanceof joseErrors.JWTExpired) {
+      next(
+        createHttpError(401, "Your session has expired. Please sign in again.")
+      );
+      return;
+    }
+    if (error instanceof joseErrors.JOSEError) {
+      next(createHttpError(401, "Invalid authentication token."));
+      return;
+    }
+    next(
+      createHttpError(
+        503,
+        "Authentication service is temporarily unavailable. Please try again."
+      )
+    );
+    return;
+  }
+
+  const user =
+    payload && typeof payload === "object"
+      ? mapPayloadToUser(payload as Record<string, unknown>)
+      : null;
+
+  if (!user) {
+    next(createHttpError(401, "Invalid authentication token."));
+    return;
+  }
+
+  req.user = user;
+  next();
+}
+
+/**
+ * Rejects blocked accounts after `verifyJWT` has attached `req.user`.
+ */
+export function requireActiveUser(
+  req: Request,
+  _res: Response,
+  next: NextFunction
+): void {
+  const user = req.user;
+  if (!user) {
+    next(createHttpError(401, "You need to sign in to continue."));
+    return;
+  }
+  if (user.status === "blocked") {
+    next(createHttpError(403, "This account has been blocked."));
+    return;
+  }
+  next();
+}
+
+/**
+ * Requires an authenticated, active user whose role is in the allowed list.
+ */
+export function requireRole(...roles: AuthRole[]) {
+  return (req: Request, _res: Response, next: NextFunction): void => {
+    const user = req.user;
+    if (!user) {
+      next(createHttpError(401, "You need to sign in to continue."));
+      return;
+    }
+    if (user.status === "blocked") {
+      next(createHttpError(403, "This account has been blocked."));
+      return;
+    }
+    if (!roles.includes(user.role)) {
+      next(
+        createHttpError(
+          403,
+          "You don't have permission to perform this action."
+        )
+      );
+      return;
+    }
+    next();
+  };
+}
+
+/**
+ * Returns the verified, active user for use inside route handlers. Route
+ * definitions must run `verifyJWT` (and normally `requireActiveUser`) first.
+ */
+export function getActiveUser(req: Request): AuthenticatedUser {
+  const user = req.user;
   if (!user) {
     throw createHttpError(401, "You need to sign in to continue.");
   }

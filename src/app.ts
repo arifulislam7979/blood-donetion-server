@@ -16,21 +16,33 @@ import { createHttpError } from "./utils/http-error.js";
 const app: Application = express();
 
 
-const allowedOrigins = env.clientUrl
+const defaultAllowedOrigins = [
+  "http://localhost:3000",
+  "https://blood-donetion-client-omega.vercel.app",
+];
+
+const configuredOrigins = env.clientUrl
   .split(",")
-  .map((origin) => origin.trim())
+  .map((origin) => origin.trim().replace(/\/+$/, ""))
   .filter(Boolean);
+
+const allowedOrigins = Array.from(
+  new Set([...configuredOrigins, ...defaultAllowedOrigins])
+);
 
 app.use(
   cors({
     origin: (origin, callback) => {
-      if (!origin || allowedOrigins.includes(origin)) {
+      const normalizedOrigin = origin?.replace(/\/+$/, "");
+      if (!normalizedOrigin || allowedOrigins.includes(normalizedOrigin)) {
         callback(null, true);
       } else {
         callback(new Error("Not allowed by CORS"));
       }
     },
     credentials: true,
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allowedHeaders: ["Content-Type", "Authorization", "Accept"],
   })
 );
 
