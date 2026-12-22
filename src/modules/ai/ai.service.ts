@@ -1,3 +1,5 @@
+import { env } from "../../config/env.js";
+
 export type ChatRole = "user" | "model";
 
 export type ChatHistoryMessage = {
@@ -43,7 +45,6 @@ STYLE
 Be warm, concise, and focused. Use short paragraphs or at most four brief bullet points. Keep answers under 120 words. Do not use code blocks.`;
 
 const GEMINI_API_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models";
-const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
 const REQUEST_TIMEOUT_MS = 20_000;
 const MAX_OUTPUT_TOKENS = 300;
 const TEMPERATURE = 0.2;
@@ -165,11 +166,105 @@ export function createRefusalResult(): AiChatResult {
 }
 
 function getGeminiApiKey(): string {
-  return (process.env.GEMINI_API_KEY || "").trim();
+  return env.geminiApiKey;
 }
 
 function getGeminiModel(): string {
-  return (process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL).trim();
+  return env.geminiModel;
+}
+
+type GeminiFailureDiagnostic = {
+  model: string;
+  httpStatus?: number;
+  errorStatus?: string;
+  reason?: string;
+  timedOut?: boolean;
+};
+
+/**
+ * Removes anything that looks like a Gemini API key before a diagnostic
+ * message is written to the server logs. Never log the raw key itself.
+ */
+function redactGeminiSecrets(text: string, apiKey: string): string {
+  let safe = text;
+  if (apiKey) {
+    safe = safe.split(apiKey).join("[REDACTED_GEMINI_API_KEY]");
+  }
+  return safe
+    .replace(/AIza[0-9A-Za-z_-]{10,}/g, "[REDACTED_KEY]")
+    .replace(/\bAQ\.[0-9A-Za-z._-]{10,}/g, "[REDACTED_KEY]")
+    .replace(/([?&](?:key|api_key|apikey)=)[^&\s"']+/gi, "$1[REDACTED]")
+    .replace(
+      /((?:x-goog-api-key|api[_-]?key|authorization)["']?\s*[:=]\s*["']?)[^"'\s,}]+/gi,
+      "$1[REDACTED]"
+    );
+}
+
+function parseGeminiErrorBody(bodyText: string): {
+  errorStatus?: string;
+  reason?: string;
+  message?: string;
+} {
+  try {
+    const parsed = JSON.parse(bodyText) as {
+      error?: {
+        status?: unknown;
+        message?: unknown;
+        details?: Array<{ reason?: unknown }>;
+      };
+    };
+    const error = parsed.error;
+    if (!error || typeof error !== "object") return {};
+
+    const details = Array.isArray(error.details) ? error.details : [];
+    const reasonEntry = details.find(
+      (detail) => detail && typeof detail.reason === "string"
+    );
+
+    const errorStatus =
+      typeof error.status === "string" ? error.status : undefined;
+    const reason =
+      typeof reasonEntry?.reason === "string" ? reasonEntry.reason : undefined;
+    const message =
+      typeof error.message === "string" ? error.message : undefined;
+
+    return {
+      ...(errorStatus ? { errorStatus } : {}),
+      ...(reason ? { reason } : {}),
+      ...(message ? { message } : {}),
+    };
+  } catch {
+    return {};
+  }
+}
+
+function buildGeminiFailureHint(
+  httpStatus: number,
+  reason: string | undefined,
+  message: string
+): string {
+  if (
+    reason === "API_KEY_INVALID" ||
+    /api key not valid|api_key_invalid/i.test(message)
+  ) {
+    return "GEMINI_API_KEY is invalid or revoked. Set a valid key from Google AI Studio in the API environment and redeploy.";
+  }
+  if (httpStatus === 400) {
+    return "Gemini rejected the request (400). Verify GEMINI_MODEL is a current model available to this API key.";
+  }
+  if (httpStatus === 403) {
+    return "Gemini denied access (403). Check that the Generative Language API is enabled for this key/project.";
+  }
+  if (httpStatus === 404) {
+    return "Gemini endpoint/model not found (404). Set GEMINI_MODEL to a current model such as gemini-3.5-flash-lite.";
+  }
+  if (httpStatus === 429) {
+    return "Gemini rate limit or quota exceeded (429). Retry later or check billing/quota.";
+  }
+  if (httpStatus >= 500) {
+    return "Gemini service is temporarily unavailable. The safe fallback reply was used.";
+  }
+  return "Check the Gemini API configuration and the API runtime logs.";
 }
 
 function buildFallbackReply(message: string): string {
@@ -285,7 +380,7 @@ async function requestGeminiReply(
   apiKey: string,
   message: string,
   history: ChatHistoryMessage[]
-): Promise<string | null> {
+): Promise<{ reply: string | null; diagnostic: GeminiFailureDiagnostic | null }> {
   const model = getGeminiModel();
   const endpoint = `${GEMINI_API_BASE_URL}/${encodeURIComponent(model)}:generateContent`;
 
@@ -326,29 +421,109 @@ async function requestGeminiReply(
     });
 
     if (!response.ok) {
-      const errorBody = await response.text().catch(() => "");
+      const rawErrorBody = await response.text().catch(() => "");
+      const parsedError = parseGeminiErrorBody(rawErrorBody);
+      const safeMessage = redactGeminiSecrets(
+        parsedError.message || rawErrorBody.slice(0, 300),
+        apiKey
+      ).slice(0, 300);
+
+      const diagnostic: GeminiFailureDiagnostic = {
+        model,
+        httpStatus: response.status,
+        ...(parsedError.errorStatus
+          ? { errorStatus: parsedError.errorStatus }
+          : {}),
+        ...(parsedError.reason ? { reason: parsedError.reason } : {}),
+      };
+
+      // Structured, secret-free diagnostic so production 400 / API_KEY_INVALID
+      // failures are obvious in the server or Vercel function logs.
       console.error(
-        `Gemini API request failed with status ${response.status}: ${errorBody.slice(0, 300)}`
+        "[ai] Gemini API request failed.",
+        JSON.stringify({
+          ...diagnostic,
+          providerMessage: safeMessage || null,
+          hint: buildGeminiFailureHint(
+            response.status,
+            parsedError.reason,
+            safeMessage
+          ),
+        })
       );
-      return null;
+
+      return { reply: null, diagnostic };
     }
 
     const data = (await response.json().catch(() => null)) as {
       candidates?: Array<{
+        finishReason?: string;
         content?: { parts?: Array<{ text?: string }> };
       }>;
+      promptFeedback?: { blockReason?: string };
     } | null;
 
+    const candidate = data?.candidates?.[0];
     const text =
-      data?.candidates?.[0]?.content?.parts
+      candidate?.content?.parts
         ?.map((part) => (typeof part.text === "string" ? part.text : ""))
         .join("")
         .trim() ?? "";
 
-    return text.length > 0 ? text : null;
+    if (text.length === 0) {
+      const blockReason = data?.promptFeedback?.blockReason;
+      const finishReason = candidate?.finishReason;
+      const reason = blockReason
+        ? `PROMPT_BLOCKED:${blockReason}`
+        : finishReason
+          ? `EMPTY_RESPONSE:${finishReason}`
+          : "EMPTY_RESPONSE";
+
+      console.warn(
+        "[ai] Gemini returned no text.",
+        JSON.stringify({
+          model,
+          httpStatus: response.status,
+          reason,
+          blockReason: blockReason ?? null,
+          finishReason: finishReason ?? null,
+        })
+      );
+
+      return {
+        reply: null,
+        diagnostic: { model, httpStatus: response.status, reason },
+      };
+    }
+
+    return { reply: text, diagnostic: null };
   } catch (error) {
-    console.error("Gemini API request failed:", error);
-    return null;
+    const timedOut = controller.signal.aborted;
+    const safeError = redactGeminiSecrets(
+      error instanceof Error ? `${error.name}: ${error.message}` : String(error),
+      apiKey
+    ).slice(0, 300);
+
+    const diagnostic: GeminiFailureDiagnostic = {
+      model,
+      ...(timedOut
+        ? { reason: "REQUEST_TIMEOUT", timedOut: true }
+        : { reason: "NETWORK_ERROR" }),
+    };
+
+    console.error(
+      "[ai] Gemini request failed before receiving a response.",
+      JSON.stringify({
+        ...diagnostic,
+        timeoutMs: REQUEST_TIMEOUT_MS,
+        providerMessage: safeError || null,
+        hint: timedOut
+          ? "Gemini did not respond before the timeout; the safe fallback reply was used."
+          : "Check outbound network access and the Gemini API configuration; the safe fallback reply was used.",
+      })
+    );
+
+    return { reply: null, diagnostic };
   } finally {
     clearTimeout(timeout);
   }
@@ -368,21 +543,47 @@ async function chat(
 
   const history = sanitizeHistory(rawHistory);
   const apiKey = getGeminiApiKey();
+  const model = getGeminiModel();
 
   if (!apiKey) {
     console.warn(
-      "GEMINI_API_KEY is not configured; returning a fallback blood donation response."
+      "[ai] GEMINI_API_KEY is not configured; returning the fallback blood donation response.",
+      JSON.stringify({
+        model,
+        issue: "MISSING_GEMINI_API_KEY",
+        hint: "Set GEMINI_API_KEY in the API environment (for example in Vercel project settings) and redeploy.",
+      })
     );
     return fallbackResult(cleanMessage);
   }
 
-  const reply = await requestGeminiReply(apiKey, cleanMessage, history);
+  const { reply, diagnostic } = await requestGeminiReply(
+    apiKey,
+    cleanMessage,
+    history
+  );
+
   if (!reply) {
+    console.warn(
+      "[ai] Gemini was unavailable; returning the safe fallback blood donation response.",
+      JSON.stringify({
+        model,
+        issue:
+          diagnostic?.reason ??
+          diagnostic?.errorStatus ??
+          "NO_GEMINI_RESPONSE",
+        httpStatus: diagnostic?.httpStatus ?? null,
+      })
+    );
     return fallbackResult(cleanMessage);
   }
 
   const safeReply = sanitizeModelReply(reply, apiKey);
   if (!safeReply) {
+    console.warn(
+      "[ai] Gemini reply was rejected by the output safety filter; returning a safe refusal.",
+      JSON.stringify({ model })
+    );
     return createRefusalResult();
   }
 

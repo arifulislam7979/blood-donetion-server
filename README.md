@@ -78,7 +78,7 @@ Create a `.env` file in the project root (never commit it).
 | `CLIENT_URL` | Yes | Frontend origin used for CORS and JWKS lookup, e.g. `http://localhost:3000` (production: `https://blood-donetion-client-omega.vercel.app`). Comma-separated values are supported. |
 | `STRIPE_SECRET_KEY` | Yes | Stripe secret key used to create/verify Checkout sessions |
 | `GEMINI_API_KEY` | Recommended | Google Gemini API key for the AI chatbot. If missing or invalid, the chatbot returns a safe built-in fallback answer. |
-| `GEMINI_MODEL` | No | Overrides the Gemini model name (default configured in `src/modules/ai/ai.service.ts`) |
+| `GEMINI_MODEL` | No | Overrides the Gemini model name (default: `gemini-3.5-flash-lite`, a verified current stable flash-lite model; set in `src/config/env.ts`) |
 
 > No JWT secret is required here. The API fetches Better Auth's public keys from `<CLIENT_URL>/api/auth/jwks` and verifies tokens signed by the frontend.
 
@@ -133,6 +133,8 @@ Request body: `{ "message": "How should I prepare before donating blood?", "hist
 
 Response: `{ "success": true, "reply": "...", "fallback": false, "refused": false }`
 
+The API never returns raw provider errors to clients. When Gemini is missing or fails, it logs structured, secret-free diagnostics to the server console (for example in Vercel function logs) such as `{"model":"gemini-3.5-flash-lite","httpStatus":400,"errorStatus":"INVALID_ARGUMENT","reason":"API_KEY_INVALID","hint":"GEMINI_API_KEY is invalid or revoked..."}` and then serves the safe fallback reply with `fallback: true`. API keys are redacted from all log messages.
+
 ---
 
 ## Project Structure
@@ -165,7 +167,8 @@ src/
 # 1. Install dependencies
 npm install
 
-# 2. Create .env with the variables listed above
+# 2. Create .env from .env.example and fill in real values
+copy .env.example .env
 
 # 3. Run in development (watch mode)
 npm run dev
