@@ -66,7 +66,6 @@ export type AdminUser = {
 export type PublicDonor = {
   id: string;
   name: string;
-  email: string;
   avatar: string | null;
   image: string | null;
   bloodGroup: string;

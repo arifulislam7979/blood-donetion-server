@@ -86,7 +86,6 @@ function mapPublicDonor(
   return {
     id: String(doc._id),
     name: readString(doc.name) || "BloodBridge donor",
-    email: readString(doc.email),
     avatar,
     image,
     bloodGroup: readOptionalString(doc.bloodGroup) ?? fallbackBloodGroup,
@@ -123,13 +122,11 @@ const searchDonorsFromDB = async (options: {
     User.countDocuments(filter),
     User.find(filter, {
       name: 1,
-      email: 1,
       image: 1,
       avatar: 1,
       bloodGroup: 1,
       district: 1,
       upazila: 1,
-      createdAt: 1,
     })
       .sort({ createdAt: -1, _id: 1 })
       .skip((options.page - 1) * 10)
