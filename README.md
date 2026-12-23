@@ -97,6 +97,7 @@ Base path: `/api/v1`
 | `GET` | `/` | Admin (JWT) | List users with role/status, active/blocked filter and pagination |
 | `PATCH` | `/:id/status-role` | Admin (JWT) | Admin actions: block, unblock, make-volunteer, make-admin |
 | `GET` | `/:id` | Active user (JWT) | Read profile (self or admin) |
+| `GET` | `/:id/contact` | Active user (JWT) | Reveal an active donor's contact email (signed-in members only) |
 | `PATCH` | `/:id` | Active user (JWT) | Update profile/actions (self or admin; email is immutable) |
 
 ### Donation Requests — `/api/v1/donation-requests`

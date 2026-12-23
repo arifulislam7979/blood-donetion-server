@@ -242,6 +242,30 @@ const searchDonors = async (
   }
 };
 
+const getDonorContact = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+) => {
+  try {
+    getActiveUser(req);
+    const id = typeof req.params.id === "string" ? req.params.id : "";
+    const contact = await UserService.getDonorContactFromDB(id);
+
+    if (!contact) {
+      throw createHttpError(404, "This donor is not available for contact.");
+    }
+
+    res.status(200).json({
+      success: true,
+      message: "Donor contact retrieved successfully",
+      data: contact,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
 async function updateProfileForActor(
   req: Request,
   res: Response,
@@ -446,6 +470,7 @@ export const UserController = {
   createUser,
   getAllUsers,
   searchDonors,
+  getDonorContact,
   updateUserAction,
   getUserById,
   updateUserProfile,

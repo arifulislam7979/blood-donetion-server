@@ -73,6 +73,12 @@ export type PublicDonor = {
   upazila: string | null;
 };
 
+export type DonorContact = {
+  id: string;
+  name: string;
+  email: string;
+};
+
 export function isBloodGroup(value: unknown): value is BloodGroup {
   return (
     typeof value === "string" &&

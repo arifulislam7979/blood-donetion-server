@@ -11,6 +11,14 @@ const router = Router();
 // Public endpoints (no JWT required).
 router.get("/search-donors", UserController.searchDonors);
 
+// Authenticated contact reveal for active donors only (email is never public).
+router.get(
+  "/:id/contact",
+  verifyJWT,
+  requireActiveUser,
+  UserController.getDonorContact
+);
+
 // Admin-only user management.
 router.post("/", verifyJWT, requireRole("admin"), UserController.createUser);
 router.get("/", verifyJWT, requireRole("admin"), UserController.getAllUsers);

@@ -4,11 +4,13 @@ import {
   type PaginationMeta,
 } from "../../utils/pagination.js";
 import {
+  BLOOD_GROUPS,
   isAdminUserAction,
   type AccountStatusFilter,
   type AdminUser,
   type AdminUserAction,
   type BloodGroup,
+  type DonorContact,
   type IUser,
   type PublicDonor,
   type UserRole,
@@ -141,6 +143,34 @@ const searchDonorsFromDB = async (options: {
     total,
     limited: total > options.page * 10,
     pagination: buildPaginationMeta(options.page, total),
+  };
+};
+
+const getDonorContactFromDB = async (
+  id: string
+): Promise<DonorContact | null> => {
+  const objectId = toObjectId(id);
+  if (!objectId) return null;
+
+  const doc = (await User.findOne(
+    {
+      _id: objectId,
+      role: "donor",
+      status: "active",
+      bloodGroup: { $in: BLOOD_GROUPS },
+    },
+    { name: 1, email: 1 }
+  ).lean()) as UserRecord | null;
+
+  if (!doc) return null;
+
+  const email = readString(doc.email);
+  if (!email) return null;
+
+  return {
+    id: String(doc._id),
+    name: readString(doc.name) || "BloodBridge donor",
+    email,
   };
 };
 
@@ -383,6 +413,7 @@ export const UserService = {
   createUserInDB,
   listUsersFromDB,
   searchDonorsFromDB,
+  getDonorContactFromDB,
   applyAdminUserActionInDB,
   getAllUsersFromDB,
   getUserByIdFromDB,
