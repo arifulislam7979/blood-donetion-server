@@ -46,6 +46,8 @@ const createDonationRequest = async (
   }
 };
 
+const PUBLIC_DONATION_REQUESTS_PAGE_SIZE = 12;
+
 const getPublicDonationRequests = async (
   req: Request,
   res: Response,
@@ -61,6 +63,7 @@ const getPublicDonationRequests = async (
     const data = await DonationRequestService.listDonationRequestsFromDB({
       status: "pending",
       page,
+      pageSize: PUBLIC_DONATION_REQUESTS_PAGE_SIZE,
     });
 
     const requests = data.requests.map((request) => ({

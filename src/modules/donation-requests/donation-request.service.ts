@@ -6,6 +6,7 @@ import {
 import { createHttpError } from "../../utils/http-error.js";
 import {
   buildPaginationMeta,
+  PAGE_SIZE,
   type PaginationMeta,
 } from "../../utils/pagination.js";
 import {
@@ -235,10 +236,12 @@ const listDonationRequestsFromDB = async (options: {
   requesterId?: string;
   status: DonationRequestStatusFilter;
   page: number;
+  pageSize?: number;
 }): Promise<{
   requests: DonationRequestDto[];
   pagination: PaginationMeta;
 }> => {
+  const pageSize = options.pageSize ?? PAGE_SIZE;
   const filter: QueryFilter<IDonationRequest> = {};
 
   if (options.requesterId !== undefined) {
@@ -252,13 +255,22 @@ const listDonationRequestsFromDB = async (options: {
     DonationRequest.countDocuments(filter),
     DonationRequest.find(filter)
       .sort({ createdAt: -1, _id: -1 })
-      .skip((options.page - 1) * 10)
-      .limit(10),
+      .skip((options.page - 1) * pageSize)
+      .limit(pageSize),
   ]);
 
   return {
     requests: docs.map(serializeDonationRequest),
-    pagination: buildPaginationMeta(options.page, total),
+    pagination:
+      pageSize === PAGE_SIZE
+        ? buildPaginationMeta(options.page, total)
+        : {
+            page: options.page,
+            limit: pageSize,
+            pageSize,
+            total,
+            totalPages: total > 0 ? Math.ceil(total / pageSize) : 0,
+          },
   };
 };
 
